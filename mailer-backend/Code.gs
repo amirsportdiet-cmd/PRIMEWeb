@@ -6,7 +6,7 @@
  * היא יוצרת את תיקיית הקבצים, מתקינה את טריגר התזמון, ומדפיסה את הקישור לתיקייה.
  */
 
-const CODE_VERSION = 'v24-roster';
+const CODE_VERSION = 'v25-alertmail';
 /* מפתח כתיבה לקובץ הנחקרים. ריק כאן בכוונה: הערך האמיתי מוזרק רק לעותק שרץ ב-Apps Script
    (scripts/prime-roster-sync.py), ולא נשמר במאגר הקוד. ריק = אי אפשר לכתוב. */
 var ROSTER_PUT_KEY = '';
@@ -615,6 +615,125 @@ function cancelPending_(row) {
   return { ok: true, cancelled: true };
 }
 
+// ===================== מענה אוטומטי לפניות (25.10.2026) =====================
+/* אמיר: "כל מייל שמקבלים מהאוטומציה, שישלחו לו מייל בהתאם אוטומטית... החל מהיום".
+   כל רבע שעה: מייל התראה חדש מהשאלון השבועי (לא מילא / לא לקח תרופה / מבקש שיחה)
+   -> שואלים את הענן מה לעשות (שבת וחג = מחכים; יצא מהמחקר / כבר טופל = מדלגים; הענן גם
+   מעדכן את שירן ואת אמיר) -> שולחים לנחקר מייל לפי המין שלו ב-REDCap -> מדווחים לענן,
+   והפנייה מופיעה בעמוד הפניות כמטופלת. בלי מין או בלי מייל ב-REDCap לא שולחים (לא מנחשים),
+   ואמיר מקבל התראה. כל התראה מטופלת פעם אחת בלבד (ALERT_AUTO_DONE). */
+const ALERT_AUTO_URL = 'https://us-central1-wellnessprojectar.cloudfunctions.net/waTest?action=primeAlertAuto';
+const ALERT_AUTO_START = new Date('2026-10-25T00:00:00+03:00');
+
+function alertAutoPost_(payload) {
+  try {
+    var r = UrlFetchApp.fetch(ALERT_AUTO_URL, { method: 'post', contentType: 'application/json',
+      headers: { 'x-mailer-secret': SECRET }, payload: JSON.stringify(payload), muteHttpExceptions: true });
+    if (r.getResponseCode() !== 200) return null;
+    return JSON.parse(r.getContentText());
+  } catch (e) { return null; }
+}
+
+/** הנחקרים מקובץ REDCap ששמור אצלנו: טלפון, שם פרטי, מין, מייל, יצא מהמחקר */
+function alertRoster_() {
+  var g = rosterGet_();
+  if (!g.ok) return [];
+  var rows = Utilities.parseCsv(g.csv);
+  var H = {}; rows[0].forEach(function (h, i) { H[String(h).trim()] = i; });
+  var by = {};
+  for (var i = 1; i < rows.length; i++) {
+    var id = String(rows[i][H.record_id] || '').trim(); if (!id) continue;
+    (by[id] = by[id] || []).push(rows[i]);
+  }
+  var pick = function (rs, col) {
+    if (H[col] == null) return '';
+    for (var k = 0; k < rs.length; k++) { var v = String(rs[k][H[col]] || '').trim(); if (v) return v; }
+    return '';
+  };
+  var out = [];
+  for (var key in by) {
+    var rs = by[key];
+    if (!pick(rs, 'arm_allocation')) continue;
+    var sx = pick(rs, 'cand_sex');
+    out.push({ phone: String(pick(rs, 'screen_phone')).replace(/\D/g, '').replace(/^972/, '').replace(/^0+/, ''),
+      name: pick(rs, 'cand_fname'), sex: sx === '1' ? 'm' : sx === '2' ? 'f' : '',
+      email: pick(rs, 'cand_email'),
+      withdrawn: H.withdraw_study != null && rs.some(function (r) { return String(r[H.withdraw_study] || '').trim() === '1'; }) });
+  }
+  return out;
+}
+
+function alertPerson_(roster, phone) {
+  var p = String(phone || '').replace(/\D/g, '').replace(/^972/, '').replace(/^0+/, '');
+  if (p.length < 8) return null;
+  for (var i = 0; i < roster.length; i++) {
+    var r = roster[i].phone;
+    if (r && r.length >= 8 && (r === p || r.indexOf(p) === 0 || p.indexOf(r) === 0)) return roster[i];
+  }
+  return null;
+}
+
+/** הנוסחים שאמיר אישר (25.10), לפי המין */
+function alertMailText_(kind, p) {
+  var f = p.sex === 'f';
+  var g = function (m, w) { return f ? w : m; };
+  if (kind === 'noMed') return { subject: 'מחקר PRIME - לגבי התרופה השבוע', body:
+    'היי ' + p.name + ',\nראינו בשאלון שהשבוע לא לקחת את התרופה.\nהכול בסדר? נשמח ' + g('שתספר', 'שתספרי') +
+    ' לנו מה קרה. אפשר להשיב למייל הזה, ואם ' + g('תרצה', 'תרצי') + ', נתאם שיחה.' };
+  if (kind === 'callback') return { subject: 'מחקר PRIME - נחזור אליך', body:
+    'היי ' + p.name + ',\nראינו שביקשת שאיש צוות מהמחקר ' + g('יחזור אליך', 'יחזור אלייך') + '.\nנשמח לעזור! אפשר להשיב למייל הזה עם מה ש' +
+    g('תרצה', 'תרצי') + ' לשאול, או לכתוב לנו מתי נוח לך שנתקשר.' };
+  return { subject: 'מחקר PRIME - השאלון השבועי', body:
+    'היי ' + p.name + ' ' + g('היקר', 'היקרה') + ',\nכחלק מהמחקר אנחנו שולחים לך אחת לשבוע הודעה למעקב אחרי ההתמדה שלך.\n' +
+    'נשמח מאוד אם ' + g('תוכל', 'תוכלי') + ' לענות להודעה שקיבלת השבוע.\nהמענה שלך מסייע לנו מאוד בהצלחת המחקר, ואנחנו מודים לך על כך.\nתודה ויום מצוין!' };
+}
+
+function alertKind_(subject) {
+  var s = String(subject || '');
+  if (/לקחת\s*את\s*התרופה/.test(s)) return 'noMed';
+  if (/נציג|יצור\s*איתך\s*קשר|ליצור\s*קשר/.test(s)) return 'callback';
+  if (/אין\s*מענה|לא\s*התקבל\s*מענה|שאלון\s*השבועי/.test(s)) return 'noAnswer';
+  return '';
+}
+
+function autoAlertMails_() {
+  var props = PropertiesService.getScriptProperties();
+  var done = []; try { done = JSON.parse(props.getProperty('ALERT_AUTO_DONE') || '[]'); } catch (e) {}
+  var markDone = function (id) { done.push(id); if (done.length > 500) done = done.slice(-500); props.setProperty('ALERT_AUTO_DONE', JSON.stringify(done)); };
+  var threads = GmailApp.search('(label:' + ALERT_LABEL + ' OR from:' + ALERT_SENDER + ') newer_than:3d', 0, 60);
+  var roster = null, handled = 0;
+  for (var t = 0; t < threads.length && handled < 25; t++) {
+    var msgs = threads[t].getMessages();
+    for (var j = 0; j < msgs.length; j++) {
+      var m = msgs[j], id = m.getId();
+      if (m.getDate() < ALERT_AUTO_START || done.indexOf(id) >= 0) continue;
+      var subject = m.getSubject() || '';
+      var kind = alertKind_(subject);
+      var phone = (subject.match(/0?5\d[\s-]?\d{3}[\s-]?\d{4}/) || [''])[0];
+      if (!kind || !phone) { markDone(id); continue; }                 // not a questionnaire alert
+      var r = alertAutoPost_({ stage: 'check', gmailId: id, subject: subject, at: m.getDate().toISOString() });
+      if (!r || r.action === 'wait') continue;                          // cloud down / Shabbat: next tick
+      if (r.action !== 'send') { markDone(id); continue; }
+      handled++;
+      roster = roster || alertRoster_();
+      var p = alertPerson_(roster, phone);
+      var reason = !p ? 'unknown' : p.withdrawn ? 'withdrawn' : !p.email ? 'no_email' : !p.sex ? 'no_sex' : '';
+      if (reason) { alertAutoPost_({ stage: 'ack', gmailId: id, sent: false, reason: reason }); markDone(id); continue; }
+      var mail = alertMailText_(kind, p);
+      markDone(id);                                                      // before sending: never twice
+      try {
+        sendMail_({ to: [p.email], subject: mail.subject, body: mail.body, attachments: [] });
+        try { logSend_({ to: [p.email], name: p.name, phase: '', group: '', site: '', sendAt: '',
+          sentBy: 'מערכת (מענה לפנייה)', subject: mail.subject }, 'נשלח (מענה אוטומטי לפנייה)'); } catch (e2) {}
+        try { m.markRead(); } catch (e3) {}                            // answered -> read (Amir, 25.10)
+        alertAutoPost_({ stage: 'ack', gmailId: id, sent: true });
+      } catch (err) {
+        alertAutoPost_({ stage: 'ack', gmailId: id, sent: false, reason: 'send_failed' });
+      }
+    }
+  }
+}
+
 /** שינוי מועד של מייל ממתין */
 function reschedulePending_(row, sendAt) {
   const sh = queueSheet_();
@@ -700,6 +819,7 @@ function checkScheduledLocked_() {
     }
   }
   try { autoReminders_(); } catch (e) { /* אוטומט התזכורות לא מפיל את שליחת התור */ }
+  try { autoAlertMails_(); } catch (e) { Logger.log('alert mails: ' + e); }
   reportQueue_(sh.getDataRange().getValues());
   return out;
 }

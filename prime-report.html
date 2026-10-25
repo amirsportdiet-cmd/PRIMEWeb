@@ -67,6 +67,9 @@ body { font-family:"Rubik","Assistant","Heebo",sans-serif; direction:rtl; margin
 .btn-redcap:hover { background:#0f766e; transform:translateY(-1px); }
 #rc-select { width:100%; max-width:420px; padding:11px 12px; font-size:15px; border:2px solid #5eead4; border-radius:10px; font-family:inherit; text-align:center; background:#fff; }
 .rc-status { font-size:13px; font-weight:600; color:#0f766e; min-height:16px; }
+.rc-warn { margin-top:10px; padding:10px 12px; border-radius:10px; background:#fff7e0; border:1px solid #f0c75e; color:#6b4b00; font-size:13px; line-height:1.6; }
+.rc-warn b { display:block; margin-bottom:4px; }
+.rc-warn ul { margin:0; padding-inline-start:18px; }
 .rc-import-hint { margin-top:12px; font-size:11.5px; color:#5e9a92; line-height:1.7; }
 .rc-video { margin:0 24px 18px; border:2px solid #e2e8f0; border-radius:14px; background:#fff; overflow:hidden; }
 .rc-video > summary { cursor:pointer; list-style:none; padding:14px 18px; font-size:15px; font-weight:700; color:#0f766e; background:#f0fdfa; display:flex; align-items:center; justify-content:center; gap:8px; user-select:none; }
@@ -678,6 +681,7 @@ input:focus, select:focus { outline:none; border-color:#0d9488; box-shadow:0 0 0
         <button type="button" class="btn-redcap" onclick="document.getElementById('rc-file').click()">בחירת קובץ CSV שיוצא מ-REDCap</button>
         <select id="rc-select" style="display:none;" onchange="rcLoadParticipant(this.value)"></select>
         <div id="rc-status" class="rc-status"></div>
+        <div id="rc-warn" class="rc-warn" hidden></div>
       </div>
       <div class="rc-import-hint">ייצוא Report A (CSV raw) → כאן בוחרים נחקר → הטופס מתמלא אוטומטית (T0=התחלה, T6/followup=סוף, ואם ריק אז T3).</div>
     </div>
@@ -1854,6 +1858,7 @@ window.rcLoadParticipant = (id) => {
   const dot = st.level === 'green' ? '🟢' : st.level === 'yellow' ? '🟡' : '🔴';
   document.getElementById('rc-status').textContent =
     dot + ' נטען קוד ' + code + ' · מדידות בקובץ: ' + (found || 'אין') + grpTxt + fluidTxt + '.';
+  rcShowWarnings(rcSanity(st.rows, cell));
   /* בוחרים אוטומטית את הדו״ח הרחב ביותר שהנתונים מאפשרים,
      והחוקר/ת יכולים לשנות אחר כך לכל צירוף אחר. */
   if(st.rows.s && st.rows.e)      { setMode('compare'); setPair('s','e'); }
@@ -1863,6 +1868,44 @@ window.rcLoadParticipant = (id) => {
   // גלילה חזרה לראש הטופס כדי לראות את השדות שהתמלאו
   document.querySelector('.form-body')?.scrollIntoView({ behavior:'smooth', block:'start' });
 };
+
+/* בדיקת סבירות בזמן הטעינה (אמיר, 25.10.2026: "שלא יבטל, שעדיין יתן להוציא, רק יתריע").
+   ב-REDCap נמצאו ערכים שהוזנו בטעות: אחוז שומן 2.26%, משקל T0 שנשאר במדידת T3/T6, ואחוז השומן
+   שהוקלד בשדה מסת השריר. כאן רק מסמנים אותם מעל הטופס. שום ערך לא משתנה ושום דבר לא נחסם. */
+function rcSanity(rows, cell){
+  const W = [];
+  const f = (row, k) => { const v = parseFloat(cell(row, k)); return isNaN(v) ? null : v; };
+  const wKey = { s:'baseline_inbody_weight', m:'baseline_inbody_weight_t3', e:'baseline_inbody_weight_t6' };
+  const w0 = rows.s ? f(rows.s, 'bia_weight') : null;
+  for(const sd of ['s','m','e']){
+    const r = rows[sd]; if(!r) continue;
+    const L = SIDE_SHORT[sd];
+    const w = f(r,'bia_weight'), pbf = f(r,'bia_pbf'), smm = f(r,'bia_smm'), ffm = f(r,'bia_ffm'), bw = f(r, wKey[sd]);
+    if(pbf !== null && (pbf < 5 || pbf > 65)) W.push(`${L}: אחוז שומן ${pbf}%, ערך לא סביר.`);
+    if(w !== null && (w < 35 || w > 220)) W.push(`${L}: משקל ${w} ק״ג, ערך לא סביר.`);
+    if(w !== null && bw !== null && Math.abs(w - bw) > 2)
+      W.push(`${L}: משקל ה-InBody (${w}) שונה ממשקל המדידה שרשום באותו מפגש (${bw}).`);
+    else if(sd !== 's' && w !== null && w0 !== null && w === w0)
+      W.push(`${L}: משקל ה-InBody (${w}) זהה בדיוק למשקל בהתחלה. כדאי לוודא שלא הועתק.`);
+    if(smm !== null && ffm !== null && smm >= ffm)
+      W.push(`${L}: מסת השריר (${smm}) גדולה מהמסה הנטולת שומן (${ffm}), וזה לא אפשרי.`);
+  }
+  const pts = ['s','m','e'].filter(sd => rows[sd] && f(rows[sd], 'bia_pbf') !== null);
+  for(let i = 1; i < pts.length; i++){
+    const a = f(rows[pts[i-1]], 'bia_pbf'), b = f(rows[pts[i]], 'bia_pbf');
+    if(Math.abs(b - a) > 10)
+      W.push(`${SIDE_SHORT[pts[i-1]]} ← ${SIDE_SHORT[pts[i]]}: אחוז השומן השתנה ב-${Math.abs(b - a).toFixed(1)} נקודות (${a}% ← ${b}%), שינוי חריג.`);
+  }
+  return W;
+}
+function rcShowWarnings(list){
+  const box = document.getElementById('rc-warn'); if(!box) return;
+  if(!list.length){ box.hidden = true; box.innerHTML = ''; return; }
+  const esc = (t) => String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  box.innerHTML = '<b>⚠️ כדאי לבדוק מול דף ה-InBody לפני שליחה</b><ul>' + list.map(x => '<li>' + esc(x) + '</li>').join('') +
+    '</ul><div style="margin-top:4px">זו התראה בלבד. אפשר לתקן בטופס, או להפיק את הדו״ח כרגיל.</div>';
+  box.hidden = false;
+}
 
 function rcFM(w, pbf){ w = parseFloat(w); pbf = parseFloat(pbf); if(isNaN(w) || isNaN(pbf)) return ''; return (w * pbf / 100).toFixed(1); }
 function rcSet(id, val){ const h = document.getElementById(id); if(h) h.value = (val == null ? '' : val); }

@@ -1676,6 +1676,8 @@ const RC_PER_SIDE = {
 };
 
 const RC_ALT = {
+  /* 25.10.2026, מיכל (קוד 10): במבחן ההליכה של T6 מולא רק החישוב (walk_total_calc), והסה״כ הסופי נשאר ריק */
+  walk: ['walk_total_distance','walk_total_calc'],
   calf: ['bc_avg_rcalf_anthro','bc_avg_lcalf_anthro','bc_rcalf_anthro','bc_lcalf_anthro'],
   tbw: ['bia_tbw','bia_tbw_l','bia_total_body_water','inbody_tbw','tbw'],
   icw: ['bia_icw','bia_icw_l','bia_intracellular_water','inbody_icw','icw'],
@@ -1891,7 +1893,7 @@ function rcSanity(rows, cell){
       W.push(`${L}: משקל ה-InBody (${w}) זהה בדיוק למשקל בהתחלה. כדאי לוודא שלא הועתק.`);
     const MISS = [['bia_weight','משקל InBody'], ['bia_pbf','אחוז שומן'], ['hgrip_top_right','כוח לפיתה'],
                   ['chair_stand_total','קימה מכיסא'], ['walk_total_distance','מבחן הליכה'], ['bc_avg_waistc_anthro','היקף מותניים']]
-      .filter(([k]) => !cell(r, k)).map(([, t]) => t);
+      .filter(([k]) => !cell(r, k) && !(k === 'walk_total_distance' && cell(r, 'walk_total_calc'))).map(([, t]) => t);
     if(MISS.length) W.push(`${L}: חסרים בקובץ ${MISS.join(', ')}. אולי ההזנה ב-REDCap עוד לא הושלמה, כדאי להוריד ייצוא עדכני.`);
     if(smm !== null && ffm !== null && smm >= ffm)
       W.push(`${L}: מסת השריר (${smm}) גדולה מהמסה הנטולת שומן (${ffm}), וזה לא אפשרי.`);

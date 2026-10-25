@@ -1826,7 +1826,9 @@ window.rcLoadParticipant = (id) => {
     }
     // FM (ק״ג) = משקל × אחוז שומן / 100
     rcSet('f-fm-'+sd, row ? rcFM(cell(row,'bia_weight'), cell(row,'bia_pbf')) : '');
-    rcSet('f-date-'+sd, row ? cell(row,'metabolism_date') : '');
+    /* 25.10.2026, מיכל (קוד 10): "זה לא ידע את התאריך שלה". העמודה metabolism_date לא קיימת בייצוא
+       של REDCap, ולכן התאריך לא נטען לאף נחקר. תאריך המפגש עצמו רשום ב-date_baseline לכל שלב. */
+    rcSet('f-date-'+sd, row ? (cell(row,'metabolism_date') || cell(row, RC_DATE[sd])) : '');
   }
   // האם נמצאו בקובץ נתוני נוזלים, ומה בדיוק נטען — נכנס להודעת הסטטוס בהמשך
   const fluidCols = ['tbw','icw','ecw'].filter(k => rcCols(H, k).length);
@@ -1887,6 +1889,10 @@ function rcSanity(rows, cell){
       W.push(`${L}: משקל ה-InBody (${w}) שונה ממשקל המדידה שרשום באותו מפגש (${bw}).`);
     else if(sd !== 's' && w !== null && w0 !== null && w === w0)
       W.push(`${L}: משקל ה-InBody (${w}) זהה בדיוק למשקל בהתחלה. כדאי לוודא שלא הועתק.`);
+    const MISS = [['bia_weight','משקל InBody'], ['bia_pbf','אחוז שומן'], ['hgrip_top_right','כוח לפיתה'],
+                  ['chair_stand_total','קימה מכיסא'], ['walk_total_distance','מבחן הליכה'], ['bc_avg_waistc_anthro','היקף מותניים']]
+      .filter(([k]) => !cell(r, k)).map(([, t]) => t);
+    if(MISS.length) W.push(`${L}: חסרים בקובץ ${MISS.join(', ')}. אולי ההזנה ב-REDCap עוד לא הושלמה, כדאי להוריד ייצוא עדכני.`);
     if(smm !== null && ffm !== null && smm >= ffm)
       W.push(`${L}: מסת השריר (${smm}) גדולה מהמסה הנטולת שומן (${ffm}), וזה לא אפשרי.`);
   }
@@ -1907,6 +1913,7 @@ function rcShowWarnings(list){
   box.hidden = false;
 }
 
+const RC_DATE = { s:'date_baseline', m:'date_baseline_t3', e:'date_baseline_t6' };
 function rcFM(w, pbf){ w = parseFloat(w); pbf = parseFloat(pbf); if(isNaN(w) || isNaN(pbf)) return ''; return (w * pbf / 100).toFixed(1); }
 function rcSet(id, val){ const h = document.getElementById(id); if(h) h.value = (val == null ? '' : val); }
 

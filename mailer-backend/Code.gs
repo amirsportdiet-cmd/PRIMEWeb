@@ -680,6 +680,9 @@ function alertMailText_(kind, p) {
   if (kind === 'noMed') return { subject: 'מחקר PRIME - לגבי התרופה השבוע', body:
     'היי ' + p.name + ',\nראינו בשאלון שהשבוע לא לקחת את התרופה.\nהכול בסדר? נשמח ' + g('שתספר', 'שתספרי') +
     ' לנו מה קרה. אפשר להשיב למייל הזה, ואם ' + g('תרצה', 'תרצי') + ', נתאם שיחה.' };
+  if (kind === 'zoomDaily') return { subject: 'מחקר PRIME - השאלון היומי', body:
+    'היי ' + p.name + ',\nאנחנו בימים של השאלון היומי במחקר, ולא קיבלנו ממך מענה לשאלון של אתמול.\n' +
+    'נשמח מאוד אם ' + g('תוכל', 'תוכלי') + ' למלא אותו היום. זה לוקח רק כמה דקות, והמידע הזה חשוב מאוד למחקר.\nתודה רבה!' };
   if (kind === 'callback') return { subject: 'מחקר PRIME - נחזור אליך', body:
     'היי ' + p.name + ',\nראינו שביקשת שאיש צוות מהמחקר ' + g('יחזור אליך', 'יחזור אלייך') + '.\nנשמח לעזור! אפשר להשיב למייל הזה עם מה ש' +
     g('תרצה', 'תרצי') + ' לשאול, או לכתוב לנו מתי נוח לך שנתקשר.' };
@@ -690,6 +693,7 @@ function alertMailText_(kind, p) {
 
 function alertKind_(subject) {
   var s = String(subject || '');
+  if (/זום\s*אין/.test(s)) return 'zoomDaily';            // השאלון היומי בימי הזום אין (26.10)
   if (/לקחת\s*את\s*התרופה/.test(s)) return 'noMed';
   if (/נציג|יצור\s*איתך\s*קשר|ליצור\s*קשר/.test(s)) return 'callback';
   if (/אין\s*מענה|לא\s*התקבל\s*מענה|שאלון\s*השבועי/.test(s)) return 'noAnswer';
@@ -710,8 +714,10 @@ function autoAlertMails_() {
       var subject = m.getSubject() || '';
       var kind = alertKind_(subject);
       var phone = (subject.match(/0?5\d[\s-]?\d{3}[\s-]?\d{4}/) || [''])[0];
+      // בהתראות הזום אין החדשות הטלפון רק בגוף המייל ("נייד: 05...")
+      if (!phone && kind === 'zoomDaily') phone = ((m.getPlainBody() || '').match(/נייד\s*:\s*(0?5\d{8})/) || ['', ''])[1];
       if (!kind || !phone) { markDone(id); continue; }                 // not a questionnaire alert
-      var r = alertAutoPost_({ stage: 'check', gmailId: id, subject: subject, at: m.getDate().toISOString() });
+      var r = alertAutoPost_({ stage: 'check', gmailId: id, subject: subject, phone: phone, at: m.getDate().toISOString() });
       if (!r || r.action === 'wait') continue;                          // cloud down / Shabbat: next tick
       if (r.action !== 'send') { markDone(id); continue; }
       handled++;

@@ -6,7 +6,7 @@
  * היא יוצרת את תיקיית הקבצים, מתקינה את טריגר התזמון, ומדפיסה את הקישור לתיקייה.
  */
 
-const CODE_VERSION = 'v25-alertmail';
+const CODE_VERSION = 'v25b-snapwindow';
 /* מפתח כתיבה לקובץ הנחקרים. ריק כאן בכוונה: הערך האמיתי מוזרק רק לעותק שרץ ב-Apps Script
    (scripts/prime-roster-sync.py), ולא נשמר במאגר הקוד. ריק = אי אפשר לכתוב. */
 var ROSTER_PUT_KEY = '';
@@ -1293,11 +1293,21 @@ const DASH_SNAP_URL = 'https://us-central1-wellnessprojectar.cloudfunctions.net/
 function reportQueue_(rows) {
   try {
     const items = [];
-    for (var i = Math.max(1, rows.length - 60); i < rows.length; i++) {
+    /* 6.11.2026: רק 60 השורות האחרונות דווחו, ולכן תזכורת שתוזמנה ידנית לפני חודשים (שורה ישנה)
+       נראתה בענן כ"חסרה" - אזעקת שווא על ורדית עופר, פליקס שופמן ושירלי אלף. עכשיו מדווחת כל
+       שורה שמועד השליחה שלה מ-14 הימים האחרונים והלאה, ובנוסף 20 השורות האחרונות (עד 80). */
+    const fromMs = Date.now() - 14 * 24 * 3600 * 1000;
+    const pick = [];
+    for (var i = 1; i < rows.length; i++) {
+      var sMs = 0; try { sMs = new Date(normSendAt_(rows[i][1])).getTime() || 0; } catch (e) {}
+      if (sMs >= fromMs || i >= rows.length - 20) pick.push(i);
+    }
+    for (var k = Math.max(0, pick.length - 80); k < pick.length; k++) {
+      var r = pick[k];
       var d = {};
-      try { d = JSON.parse(rows[i][3]) || {}; } catch (e) {}
-      items.push({ row: i + 1, name: d.name || '', phase: d.phase || '',
-        sendAt: normSendAt_(rows[i][1]), status: String(rows[i][2] || '').slice(0, 60) });
+      try { d = JSON.parse(rows[r][3]) || {}; } catch (e) {}
+      items.push({ row: r + 1, name: d.name || '', phase: d.phase || '',
+        sendAt: normSendAt_(rows[r][1]), status: String(rows[r][2] || '').slice(0, 60) });
     }
     UrlFetchApp.fetch(DASH_SNAP_URL, { method: 'post', contentType: 'application/json',
       headers: { 'x-mailer-secret': SECRET },

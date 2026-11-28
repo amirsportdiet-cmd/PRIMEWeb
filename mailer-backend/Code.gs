@@ -6,7 +6,7 @@
  * היא יוצרת את תיקיית הקבצים, מתקינה את טריגר התזמון, ומדפיסה את הקישור לתיקייה.
  */
 
-const CODE_VERSION = 'v25b-snapwindow';
+const CODE_VERSION = 'v27-visitemail';
 /* מפתח כתיבה לקובץ הנחקרים. ריק כאן בכוונה: הערך האמיתי מוזרק רק לעותק שרץ ב-Apps Script
    (scripts/prime-roster-sync.py), ולא נשמר במאגר הקוד. ריק = אי אפשר לכתוב. */
 var ROSTER_PUT_KEY = '';
@@ -156,6 +156,8 @@ function doPost(e) {
 
     // --- חיפוש ביומן PRIME ---
     if (data.mode === 'calendar')   return json(lookupCalendar_(data.name));
+    // --- מייל הנחקר/ת לפי שם פרטי + תאריכי הביקורים (מחולל הדוח; הייצוא מ-REDCap בלי מיילים מ-28.11) ---
+    if (data.mode === 'visitEmail') return json(visitEmail_(data.fname, data.dates));
 
     // --- ניהול מיילים ממתינים ---
     if (data.mode === 'history')    return json({ ok: true, items: historyFor_(data.email) });
@@ -540,6 +542,51 @@ function lookupCalendar_(name) {
     total: evs.length,
     sample: out.length ? [] : all.slice(0, 8)   // אם אין התאמה — מציגים מה כן קיים
   };
+}
+
+/* 28.11.2026: הייצוא מ-REDCap כולל מעכשיו רק שם פרטי, קוד נחקר וקוד סקרינר. מחולל הדוח
+   מוצא את המייל בזימון של הביקור ביומן PRIME: אירוע באחד מתאריכי הביקורים של הנחקר/ת,
+   שהשם בזימון ("Invitee") מתחיל באותו שם פרטי. מחזיר את כל ההתאמות; הדף משתמש בכתובת
+   רק אם יש כתובת אחת בדיוק, ומציג למי היא שייכת לפני השליחה. */
+function visitEmail_(fname, dates) {
+  const cal = primeCalendar_();
+  if (!cal) return { ok: false, error: 'לא נמצא יומן בשם ' + CALENDAR_NAME };
+  const norm = function (s) { return String(s || '').replace(/[֑-ׇ'"`׳״\-]/g, '').replace(/\s+/g, ' ').trim(); };
+  const first = norm(fname).split(' ')[0];
+  if (!first || first.length < 2) return { ok: false, error: 'חסר שם פרטי' };
+  /* בזימונים השם מופיע לפעמים "משפחה פרטי" (מרגולין מאיה), ובכתיב מלא או חסר (אשרת / אושרת),
+     ולכן מספיק שאחת המילים בשם תתאים, בהשוואה בלי ו' ו-י'. התאריך הוא שמצמצם את ההתאמה. */
+  const loose = function (w) { return w.replace(/[וי]/g, ''); };
+  const nameHits = function (person) {
+    return norm(person).split(' ').some(function (w) { return w === first || (w.length > 2 && loose(w) === loose(first)); });
+  };
+  const tz = Session.getScriptTimeZone();
+  const days = (Array.isArray(dates) ? dates : [dates])
+    .map(function (d) { return String(d || '').slice(0, 10); })
+    .filter(function (d, i, a) { return /^\d{4}-\d{2}-\d{2}$/.test(d) && a.indexOf(d) === i; })
+    .slice(0, 6);
+  if (!days.length) return { ok: false, error: 'חסר תאריך ביקור' };
+  const items = [];
+  days.forEach(function (d) {
+    const from = Utilities.parseDate(d + ' 00:00', tz, 'yyyy-MM-dd HH:mm');
+    const to = new Date(from.getTime() + 24 * 3600 * 1000);
+    cal.getEvents(from, to).forEach(function (ev) {
+      const desc = ev.getDescription() || '';
+      const person = nameFromEvent_(ev.getTitle(), desc);
+      if (!nameHits(person)) return;
+      var email = emailFromEvent_(desc);
+      if (!email) {
+        try {
+          email = ev.getGuestList().map(function (g) { return g.getEmail(); })
+            .filter(function (g) { return ALLOWED_EMAILS.indexOf(String(g).toLowerCase()) < 0; })[0] || '';
+        } catch (e) {}
+      }
+      if (!email) return;
+      items.push({ name: person, email: email.toLowerCase(),
+        start: Utilities.formatDate(ev.getStartTime(), tz, "yyyy-MM-dd'T'HH:mm") });
+    });
+  });
+  return { ok: true, items: items };
 }
 
 /** הרץ ידנית — מציג את מבנה 10 האירועים הקרובים ביומן PRIME */
@@ -1227,9 +1274,13 @@ function autoReminders_() {
     /* v23 (11.10.2026): עמית גיא לא קיבל תזכורת ל-16.10 ולא נרשמה שום שגיאה. שורה ידנית בלי מועד
        מחקר כיסתה "לתמיד" - גם מייל ידני מלפני חודשים חסם את התזכורת של היום. עכשיו שורה כזו מכסה
        רק אם היא תוזמנה בשלושת השבועות שלפני יום המחקר הזה. */
+    /* v26 (24.11.2026): ליטל ניר, איתי שגיא וגלית ריכטר לא קיבלו תזכורת ולא נרשמה שגיאה. מייל ידני
+       שנשלח בזמן הקביעה באוגוסט (עם מועד המחקר של נובמבר) כיסה את התזכורת של שבוע לפני. עכשיו
+       גם שורה עם מועד מחקר מכסה רק אם מועד השליחה שלה בשבועיים שלפני יום המחקר. */
     var covered = manualCover.some(function (c) {
       if (c.key !== covKey) return false;
-      if (c.researchMs) return Math.abs(c.researchMs - start.getTime()) < 36 * 3600 * 1000;
+      if (c.researchMs) return Math.abs(c.researchMs - start.getTime()) < 36 * 3600 * 1000
+        && c.sendMs > 0 && c.sendMs <= start.getTime() && (start.getTime() - c.sendMs) < 14 * 24 * 3600 * 1000;
       return c.sendMs > 0 && c.sendMs <= start.getTime() && (start.getTime() - c.sendMs) < 21 * 24 * 3600 * 1000;
     });
     if (covered) continue;
@@ -1240,6 +1291,10 @@ function autoReminders_() {
           .filter(function (g) { return ALLOWED_EMAILS.indexOf(String(g).toLowerCase()) < 0; })[0] || '';
       } catch (e) {}
     }
+    /* v26b (25.11.2026): "אמיר מגיע לאסותא" ו"הילה לא נמצאת" הם אירועי צוות ביומן PRIME, לא יום מחקר -
+       ובלי מייל הם הפכו לשגיאת "אין כתובת מייל" ולהתראה בטלגרם. אירוע בלי מייל של נחקר ובלי "מחקר"/PRIME
+       בכותרת = אירוע צוות, ומדלגים עליו בשקט. */
+    if (!email && !/מחקר|prime/i.test(title)) continue;
     var site = siteFromText_(loc + ' ' + title + ' ' + desc);
     var group = groupFromEvent_(desc) || groupFromRoster_(name);
     var payload = { to: email ? [email] : [], name: name, phase: phase, site: site, group: group,

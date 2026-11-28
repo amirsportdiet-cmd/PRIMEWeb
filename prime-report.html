@@ -3391,6 +3391,75 @@ function participantEmail() {
   return { email, code, name: (fn + ' ' + ln).trim(), recordId: hits[0] };
 }
 
+/* 28.11.2026: הייצוא מ-REDCap כולל מעכשיו רק שם פרטי, קוד נחקר וקוד סקרינר, בלי מייל.
+   כשאין מייל בקובץ, מחפשים אותו בזימון של הביקור ביומן PRIME: לפי השם הפרטי ותאריכי
+   הביקורים (date_baseline של T0/T3/T6) של אותו קוד נחקר/ת. משתמשים בכתובת רק אם נמצאה
+   כתובת אחת בדיוק, ומציגים מאיזה זימון היא נלקחה. אחרת, הזנה ידנית. */
+function participantNameAndDates() {
+  if (!RC_BY_ID || !RC_HEADER) return null;
+  const H = RC_HEADER, codeCol = H['code_participant'];
+  if (codeCol == null) return null;
+  const code = (document.getElementById('f-code').value || '').trim();
+  if (!code) return null;
+  const hits = Object.keys(RC_BY_ID)
+    .filter(id => Object.keys(RC_BY_ID[id]).some(ev => ((RC_BY_ID[id][ev][codeCol] || '')).trim() === code));
+  if (hits.length !== 1) return null;
+  const evs = RC_BY_ID[hits[0]];
+  let fname = '';
+  const dates = [];
+  for (const ev in evs) {
+    const row = evs[ev];
+    if (!fname && H['cand_fname'] != null) fname = (row[H['cand_fname']] || '').trim();
+    for (const c of ['date_baseline', 'date_baseline_t3', 'date_baseline_t6']) {
+      const v = H[c] != null ? (row[H[c]] || '').trim().slice(0, 10) : '';
+      if (/^\d{4}-\d{2}-\d{2}$/.test(v) && dates.indexOf(v) < 0) dates.push(v);
+    }
+  }
+  return (fname && dates.length) ? { fname, dates, code } : null;
+}
+
+async function findEmailInCalendar(inp, src) {
+  const who = participantNameAndDates();
+  if (!who) return;
+  src.style.color = '#475569';
+  src.textContent = 'אין מייל בקובץ. מחפש בזימונים של ' + who.fname + ' ביומן PRIME…';
+  try {
+    const idToken = await window.__getIdToken();
+    const res = await fetch(BACKEND_URL, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ mode: 'visitEmail', secret: SEND_SECRET, idToken, fname: who.fname, dates: who.dates })
+    });
+    const j = await res.json();
+    if (!j.ok) throw new Error(j.error || 'החיפוש נכשל');
+    const items = (j.items || []).slice().sort((a, b) => b.start.localeCompare(a.start));
+    const emails = [...new Set(items.map(x => x.email))];
+    /* אותו אדם (אותו שם מלא, בלי תלות בסדר המילים) שנרשם בביקורים שונים עם כתובות שונות:
+       לוקחים את הכתובת מהביקור האחרון ומציגים גם את הקודמת. אנשים שונים: לא מנחשים. */
+    const key = s => String(s || '').replace(/[֑-ׇ'"`׳״\-]/g, '').replace(/[וי]/g, '').split(/\s+/).filter(Boolean).sort().join(' ');
+    const samePerson = new Set(items.map(x => key(x.name))).size === 1;
+    if (inp.value.trim()) return;   // המשתמש כבר הזין כתובת בעצמו
+    if (emails.length === 1 || (emails.length > 1 && samePerson)) {
+      const it = items[0];
+      const [y, m, d] = it.start.slice(0, 10).split('-');
+      inp.value = it.email;
+      src.style.color = '#0f766e';
+      src.textContent = 'הכתובת של ' + it.name + ', קוד נחקר/ת ' + who.code +
+                        ', מהזימון ביומן ב-' + d + '.' + m + '.' + y + '.' +
+                        (emails.length > 1 ? ' בביקור קודם נרשמה גם ' + emails.filter(e => e !== it.email).join(' / ') + '.' : '') +
+                        ' אפשר לערוך.';
+    } else if (emails.length > 1) {
+      src.style.color = '#b45309';
+      src.textContent = 'נמצאו כמה כתובות בזימונים (' + emails.join(' / ') + '), יש לבחור ולהזין ידנית.';
+    } else {
+      src.style.color = '#b45309';
+      src.textContent = 'לא נמצא זימון של ' + who.fname + ' בתאריכי הביקורים, יש להזין ידנית.';
+    }
+  } catch (e) {
+    src.style.color = '#b45309';
+    src.textContent = 'החיפוש ביומן נכשל (' + (e.message || e) + '), יש להזין ידנית.';
+  }
+}
+
 let pickedPdf = null;   // הקובץ שהחוקר בחר אחרי ההורדה
 
 window.openSend = () => {
@@ -3408,6 +3477,7 @@ window.openSend = () => {
   } else {
     src.style.color = '#b45309';
     src.textContent = 'לא נמצאה כתובת לקוד הזה בקובץ, יש להזין ידנית.';
+    findEmailInCalendar(inp, src);
   }
   pickedPdf = null;
   document.getElementById('sm-file').value = '';

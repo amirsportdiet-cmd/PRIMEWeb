@@ -936,7 +936,12 @@ window.dropAlert = (id) => {
 
 /** פנייה שסומנה כנשלחה לפני יותר מיממה יורדת מהרשימה הפעילה לארכיון */
 const ARCHIVE_AFTER = 24 * 3600 * 1000;
+/* 28.11.2026, אמיר: "תוריד לארכיון כל מה שיש, ותרשום רק מעכשיו". הפניות מטופלות אוטומטית
+   (מייל לנחקר + וואטסאפ לשירן) מאז 25.10, ולכן כל מה שהתקבל לפני רגע המעבר נכנס לארכיון. */
+const ALERTS_FROM = new Date('2026-11-28T22:40:00+02:00').getTime();
 function isArchived(a) {
+  const at = new Date(a.at).getTime();
+  if (at && at < ALERTS_FROM) return true;
   return !!a.sent && (Date.now() - new Date(a.sent).getTime()) > ARCHIVE_AFTER;
 }
 

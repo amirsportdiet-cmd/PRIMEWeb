@@ -200,7 +200,7 @@ textarea:focus{ outline:none; border-color:#0d9488; }
     <div class="kbar">
       <input type="search" id="k-search" placeholder="חיפוש לפי שם, קוד או טלפון" oninput="renderKey()">
       <select id="k-filter" onchange="renderKey()">
-        <option value="">כולם</option><option value="פעיל">פעילים</option><option value="נכנס">נכנסים</option>
+        <option value="">במחקר (בלי פורשים)</option><option value="all">כולם, כולל פורשים</option><option value="פעיל">פעילים</option><option value="נכנס">נכנסים</option>
         <option value="סיים T6">סיימו T6</option><option value="פרש">פרשו</option>
       </select>
       <button class="btn sm" onclick="keyAdd()">+ נחקר חדש</button>
@@ -574,7 +574,9 @@ function renderOut() {
         ${act.map(row).join('')}
       </div>
     </details>
-    ${outIds.length ? `<div class="gap-box" style="margin-top:10px;background:#f8fafc">
+    ${/* 28.11.2026, אמיר: "מי שיצא מהמחקר לא מעניין, זה לא צריך להופיע כאן". הרשימה ממשיכה לפעול
+         (היא זו שמשתיקה את ההתראות עליהם), רק לא מוצגת. התיעוד המלא בטבלת הנחקרים, סינון "פרשו". */ ''}
+    ${false && outIds.length ? `<div class="gap-box" style="margin-top:10px;background:#f8fafc">
       <div class="gap-h" style="color:#475569">🚪 ${outIds.length} נחקרים אינם במעקב</div>
       <div class="gap-t">מי שסומן ב-REDCap כיוצא מהמחקר מתעדכן כאן אוטומטית בכל העלאת קובץ.</div>
       ${outIds.map(id => {
@@ -1360,10 +1362,13 @@ function keyListen() {
 }
 const kesc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
 window.renderKey = () => {
+  // שומרים את מה שכבר הוקלד בשורה החדשה, כדי שעדכון מהענן לא ימחק אותו
+  const keep = {};
+  document.querySelectorAll('#k-table tr.kdraft [data-k]').forEach(el => { keep[el.dataset.k] = el.value; });
   const q = (document.getElementById('k-search').value || '').trim().toLowerCase();
   const f = document.getElementById('k-filter').value;
   const list = Object.entries(KEY).map(([id, r]) => ({ id, ...r }))
-    .filter(r => !f || (f === 'נכנס' ? r.status === 'נכנס' : r.status === f))
+    .filter(r => f === 'all' || (!f ? r.status !== 'פרש' : r.status === f))   // ברירת המחדל: בלי פורשים (אמיר 28.11)
     .filter(r => !q || [r.name, r.code, r.scr, r.phone, r.email].some(v => String(v ?? '').toLowerCase().includes(q)))
     .sort((a, b) => (Number(a.code) || 9999) - (Number(b.code) || 9999) || String(a.name).localeCompare(String(b.name)));
   const cnt = s => Object.values(KEY).filter(r => r.status === s).length;
@@ -1371,6 +1376,22 @@ window.renderKey = () => {
     `${list.length} מוצגים · ${cnt('פעיל')} פעילים · ${cnt('נכנס')} נכנסים · ${cnt('סיים T6')} סיימו · ${cnt('פרש')} פרשו`;
   const cls = { 'פרש': 'st-out', 'סיים T6': 'st-done', 'נכנס': 'st-new' };
   let h = '<tr>' + KEY_COLS.map(c => `<th>${c.h}</th>`).join('') + '<th></th></tr>';
+  /* שורה חדשה, פתוחה למילוי בראש הטבלה (אמיר, 28.11: "תפתח שורה ואני אבחר").
+     נשמרת רק בלחיצה על "שמירה", כדי שלא יישארו שורות ריקות. */
+  if (window.__kDraft) {
+    h += '<tr class="st-new kdraft">';
+    for (const c of KEY_COLS) {
+      if (c.opts) {
+        const def = c.k === 'status' ? 'נכנס' : '';
+        h += `<td><select data-k="${c.k}">` + c.opts.map(o => `<option${o === def ? ' selected' : ''}>${kesc(o)}</option>`).join('') + '</select></td>';
+      } else {
+        h += `<td><input data-k="${c.k}" ${c.dir ? `dir="${c.dir}"` : ''} placeholder="${kesc(c.h)}"
+               style="width:${c.k === 'email' ? 190 : c.k === 'name' ? 140 : c.k === 'phone' ? 110 : (c.w === 'num' ? 60 : 90)}px;font:inherit;font-size:12px;padding:3px 5px;border:1px solid #cbd5e1;border-radius:6px"></td>`;
+      }
+    }
+    h += `<td style="white-space:nowrap"><button class="btn sm" onclick="keyDraftSave()">שמירה</button>
+          <button class="btn sm sec" onclick="window.__kDraft=false;renderKey()">ביטול</button></td></tr>`;
+  }
   for (const r of list) {
     h += `<tr class="${cls[r.status] || ''}" data-id="${kesc(r.id)}">`;
     for (const c of KEY_COLS) {
@@ -1388,6 +1409,7 @@ window.renderKey = () => {
     h += `<td class="saved" id="ks-${kesc(r.id)}"></td></tr>`;
   }
   document.getElementById('k-table').innerHTML = h;
+  document.querySelectorAll('#k-table tr.kdraft [data-k]').forEach(el => { if (keep[el.dataset.k] != null) el.value = keep[el.dataset.k]; });
 };
 window.keySave = async (id, k, val) => {
   let v = String(val ?? '').trim();
@@ -1402,14 +1424,30 @@ window.keySave = async (id, k, val) => {
     const s = document.getElementById('ks-' + id); if (s) s.textContent = '✓ נשמר';
   } catch (e) { alert('השמירה נכשלה: ' + (e.code || e.message)); }
 };
-window.keyAdd = async () => {
-  const name = (prompt('שם מלא של הנחקר/ת:') || '').trim();
-  if (!name) return;
-  const id = 'n' + Date.now();
+window.keyAdd = () => {
+  window.__kDraft = true;
+  document.getElementById('k-search').value = ''; document.getElementById('k-filter').value = '';
+  renderKey();
+  const first = document.querySelector('#k-table tr.kdraft input[data-k="name"]') || document.querySelector('#k-table tr.kdraft input');
+  if (first) first.focus();
+};
+window.keyDraftSave = async () => {
+  const row = document.querySelector('#k-table tr.kdraft'); if (!row) return;
+  const d = {};
+  row.querySelectorAll('[data-k]').forEach(el => { d[el.dataset.k] = String(el.value || '').trim(); });
+  if (!d.name) { alert('חסר שם מלא'); return; }
+  if (d.phone) d.phone = d.phone.replace(/[^\d]/g, '').replace(/^972/, '0');
+  if (d.phone && !/^05\d{8}$/.test(d.phone) && !confirm('הטלפון ' + d.phone + ' לא נראה כמו נייד ישראלי (10 ספרות). לשמור בכל זאת?')) return;
+  for (const k of ['code', 'scr']) d[k] = d[k] ? Number(d[k].replace(/\D/g, '')) || '' : '';
+  if (d.code && Object.values(KEY).some(r => Number(r.code) === d.code)) { alert('קוד נחקר ' + d.code + ' כבר קיים בטבלה'); return; }
+  const id = d.code ? 'c' + d.code : 'n' + Date.now();
   const by = window.currentUser();
-  await setDoc(keyRef(id), { name, status: 'נכנס', createdAt: serverTimestamp(), updatedAt: serverTimestamp(), updatedBy: by,
-    log: arrayUnion({ at: new Date().toISOString(), by, field: 'created', from: '', to: name }) });
-  document.getElementById('k-search').value = name; renderKey();
+  try {
+    await setDoc(keyRef(id), { ...d, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), updatedBy: by,
+      log: arrayUnion({ at: new Date().toISOString(), by, field: 'created', from: '', to: d.name }) });
+    window.__kDraft = false;
+    document.getElementById('k-search').value = d.name; renderKey();
+  } catch (e) { alert('השמירה נכשלה: ' + (e.code || e.message)); }
 };
 
 async function enterApp() {

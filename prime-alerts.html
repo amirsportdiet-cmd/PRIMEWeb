@@ -57,6 +57,23 @@ body{ font-family:"Rubik",Arial,sans-serif; background:#f0f4f8; color:#1f2937; }
 .btn:disabled{ opacity:.5; cursor:default; }
 .btn.sec{ background:#e2e8f0; color:#334155; }
 .btn.sm{ padding:6px 14px; font-size:12.5px; }
+.kbar{ display:flex; gap:9px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
+.kbar input, .kbar select{ padding:8px 10px; border:1.5px solid #cbd5e1; border-radius:9px; font:inherit; font-size:13px; }
+.kbar input{ min-width:220px; flex:1; }
+.kcount{ font-size:12.5px; color:#64748b; }
+.kwrap{ overflow:auto; max-height:70vh; border:1px solid #e2e8f0; border-radius:10px; }
+.ktab{ border-collapse:collapse; width:100%; font-size:12.5px; }
+.ktab th{ position:sticky; top:0; background:#1f4e5a; color:#fff; padding:8px 7px; text-align:right; white-space:nowrap; z-index:1; }
+.ktab td{ padding:5px 7px; border-bottom:1px solid #eef2f6; white-space:nowrap; }
+.ktab tr:nth-child(even) td{ background:#f4f8fb; }
+.ktab tr.st-out td{ background:#fde8ea; }
+.ktab tr.st-done td{ background:#e3f4e8; }
+.ktab tr.st-new td{ background:#fff6d6; }
+.ktab td[contenteditable]{ cursor:text; min-width:40px; }
+.ktab td[contenteditable]:focus{ outline:2px solid #0d9488; background:#fff !important; }
+.ktab td.miss{ color:#b91c1c; font-weight:600; }
+.ktab select{ font:inherit; font-size:12px; padding:2px 4px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; }
+.ktab .saved{ color:#0d9488; font-size:11px; }
 
 .drop{ border:2px dashed #99c9c3; border-radius:12px; background:#f0fdfa; padding:20px;
        text-align:center; cursor:pointer; }
@@ -173,6 +190,24 @@ textarea:focus{ outline:none; border-color:#0d9488; }
   <div class="top">
     <h1>📞 פניות נחקרים · מחקר PRIME</h1>
     <div class="who"><span class="cloud" id="cloud-status">☁</span><span id="user-email"></span><button onclick="signOut()">יציאה</button></div>
+  </div>
+
+  <!-- טבלת הנחקרים (28.11.2026): המקור היחיד לפרטים המזהים. הייצוא מ-REDCap כבר לא כולל
+       טלפון, מייל ושם משפחה. גישה: אמיר ושירן בלבד (כללי Firestore על primeKey). -->
+  <div class="card" id="key-card">
+    <h2>👥 טבלת נחקרים</h2>
+    <div class="sub">כל עריכה נשמרת מיד ומופיעה גם אצל השותף/ה. לוחצים על תא כדי לערוך. כל שינוי נרשם (מי ומתי).</div>
+    <div class="kbar">
+      <input type="search" id="k-search" placeholder="חיפוש לפי שם, קוד או טלפון" oninput="renderKey()">
+      <select id="k-filter" onchange="renderKey()">
+        <option value="">כולם</option><option value="פעיל">פעילים</option><option value="נכנס">נכנסים</option>
+        <option value="סיים T6">סיימו T6</option><option value="פרש">פרשו</option>
+      </select>
+      <button class="btn sm" onclick="keyAdd()">+ נחקר חדש</button>
+      <span id="k-count" class="kcount"></span>
+    </div>
+    <div class="kwrap"><table class="ktab" id="k-table"></table></div>
+    <div class="err" id="k-err"></div>
   </div>
 
   <!-- רשימת הנחקרים -->
@@ -1081,7 +1116,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut as fbSignOut,
          setPersistence, inMemoryPersistence }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, doc, collection, setDoc, getDoc, getDocs, deleteDoc, onSnapshot, serverTimestamp }
+import { getFirestore, doc, collection, setDoc, getDoc, getDocs, deleteDoc, onSnapshot, serverTimestamp, arrayUnion }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -1296,10 +1331,92 @@ window.cloudDismissSilence = (id) =>
   setDoc(doc(db, 'dashboard_prime_silence', id),
     { status: 'dismissed', dismissedBy: window.currentUser() }, { merge: true });
 
+/* ===== טבלת נחקרים (primeKey) =====
+   מסמך לכל נחקר/ת. העריכה בתאים עצמם; שמירה ביציאה מהתא. log שומר כל שינוי: מי, מתי, מה. */
+const KEY_COLS = [
+  { k: 'code', h: 'קוד נחקר', w: 'num' }, { k: 'scr', h: 'קוד סקרינר', w: 'num' },
+  { k: 'name', h: 'שם מלא' }, { k: 'phone', h: 'טלפון', dir: 'ltr' }, { k: 'email', h: 'מייל', dir: 'ltr' },
+  { k: 'sex', h: 'מין', opts: ['', 'נקבה', 'זכר'] },
+  { k: 'group', h: 'קבוצה', opts: ['', 'התערבות', 'ביקורת'] },
+  { k: 't0', h: 'T0' }, { k: 't3', h: 'T3' }, { k: 't6', h: 'T6' },
+  { k: 'status', h: 'מצב', opts: ['נכנס', 'פעיל', 'סיים T6', 'פרש'] },
+  { k: 'why', h: 'סיבת פרישה' }, { k: 'notes', h: 'הערות' }
+];
+let KEY = {};
+const keyRef = (id) => doc(db, 'primeKey', id);
+document.addEventListener('focusout', () => setTimeout(() => {
+  const t = document.getElementById('k-table');
+  if (window.__kPending && t && !t.contains(document.activeElement)) { window.__kPending = false; renderKey(); }
+}, 80));
+function keyListen() {
+  onSnapshot(collection(db, 'primeKey'), snap => {
+    KEY = {}; snap.forEach(d => { KEY[d.id] = d.data(); });
+    // לא מציירים מחדש באמצע הקלדה בתא; הציור יקרה ביציאה מהתא
+    const t = document.getElementById('k-table');
+    if (t.contains(document.activeElement)) { window.__kPending = true; return; }
+    renderKey();
+  }, e => { document.getElementById('k-err').textContent = '❌ אין גישה לטבלה: ' + (e.code || e.message);
+            document.getElementById('k-err').style.display = 'block'; });
+}
+const kesc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+window.renderKey = () => {
+  const q = (document.getElementById('k-search').value || '').trim().toLowerCase();
+  const f = document.getElementById('k-filter').value;
+  const list = Object.entries(KEY).map(([id, r]) => ({ id, ...r }))
+    .filter(r => !f || (f === 'נכנס' ? r.status === 'נכנס' : r.status === f))
+    .filter(r => !q || [r.name, r.code, r.scr, r.phone, r.email].some(v => String(v ?? '').toLowerCase().includes(q)))
+    .sort((a, b) => (Number(a.code) || 9999) - (Number(b.code) || 9999) || String(a.name).localeCompare(String(b.name)));
+  const cnt = s => Object.values(KEY).filter(r => r.status === s).length;
+  document.getElementById('k-count').textContent =
+    `${list.length} מוצגים · ${cnt('פעיל')} פעילים · ${cnt('נכנס')} נכנסים · ${cnt('סיים T6')} סיימו · ${cnt('פרש')} פרשו`;
+  const cls = { 'פרש': 'st-out', 'סיים T6': 'st-done', 'נכנס': 'st-new' };
+  let h = '<tr>' + KEY_COLS.map(c => `<th>${c.h}</th>`).join('') + '<th></th></tr>';
+  for (const r of list) {
+    h += `<tr class="${cls[r.status] || ''}" data-id="${kesc(r.id)}">`;
+    for (const c of KEY_COLS) {
+      const v = r[c.k] ?? '';
+      if (c.opts) {
+        h += `<td><select onchange="keySave('${kesc(r.id)}','${c.k}',this.value)">` +
+             c.opts.map(o => `<option${o === v ? ' selected' : ''}>${kesc(o)}</option>`).join('') + '</select></td>';
+      } else {
+        const miss = (c.k === 'phone' || c.k === 'email') && !v && r.status !== 'פרש';
+        h += `<td contenteditable="true" ${c.dir ? `dir="${c.dir}"` : ''} class="${miss ? 'miss' : ''}"
+               onfocus="this.dataset.o=this.textContent" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}"
+               onblur="if(this.textContent!==this.dataset.o) keySave('${kesc(r.id)}','${c.k}',this.textContent)">${kesc(v)}</td>`;
+      }
+    }
+    h += `<td class="saved" id="ks-${kesc(r.id)}"></td></tr>`;
+  }
+  document.getElementById('k-table').innerHTML = h;
+};
+window.keySave = async (id, k, val) => {
+  let v = String(val ?? '').trim();
+  if (k === 'phone') v = v.replace(/[^\d]/g, '').replace(/^972/, '0');
+  if (k === 'code' || k === 'scr') v = v ? Number(v.replace(/\D/g, '')) || '' : '';
+  const prev = (KEY[id] || {})[k] ?? '';
+  if (String(prev) === String(v)) return;
+  const by = window.currentUser();
+  try {
+    await setDoc(keyRef(id), { [k]: v, updatedAt: serverTimestamp(), updatedBy: by,
+      log: arrayUnion({ at: new Date().toISOString(), by, field: k, from: String(prev), to: String(v) }) }, { merge: true });
+    const s = document.getElementById('ks-' + id); if (s) s.textContent = '✓ נשמר';
+  } catch (e) { alert('השמירה נכשלה: ' + (e.code || e.message)); }
+};
+window.keyAdd = async () => {
+  const name = (prompt('שם מלא של הנחקר/ת:') || '').trim();
+  if (!name) return;
+  const id = 'n' + Date.now();
+  const by = window.currentUser();
+  await setDoc(keyRef(id), { name, status: 'נכנס', createdAt: serverTimestamp(), updatedAt: serverTimestamp(), updatedBy: by,
+    log: arrayUnion({ at: new Date().toISOString(), by, field: 'created', from: '', to: name }) });
+  document.getElementById('k-search').value = name; renderKey();
+};
+
 async function enterApp() {
   screens('main');
   listen();
   silenceListen();
+  keyListen();
   // אחרי שהרשימה מהענן הגיעה: משיכה אוטומטית מהמייל, ואז תמונת המצב השבועית
   setTimeout(() => { if (window.rosterFromServer) window.rosterFromServer(); }, 900);
   setTimeout(() => { if (window.pullInbox) window.pullInbox(true); }, 1200);

@@ -6,7 +6,7 @@
  * היא יוצרת את תיקיית הקבצים, מתקינה את טריגר התזמון, ומדפיסה את הקישור לתיקייה.
  */
 
-const CODE_VERSION = 'v28-calsync';
+const CODE_VERSION = 'v29-shiran';
 /* מפתח כתיבה לקובץ הנחקרים. ריק כאן בכוונה: הערך האמיתי מוזרק רק לעותק שרץ ב-Apps Script
    (scripts/prime-roster-sync.py), ולא נשמר במאגר הקוד. ריק = אי אפשר לכתוב. */
 var ROSTER_PUT_KEY = '';
@@ -14,7 +14,7 @@ const SECRET = 'lgGnSJZnAsfIs4W822y0k7F6';
 const SENDER_NAME = 'מחקר PRIME';
 const FOLDER_NAME = 'PRIME Mailer Files';
 
-const ALLOWED_EMAILS = ['amirsportdiet@gmail.com', 'primerct2026@gmail.com'];
+const ALLOWED_EMAILS = ['amirsportdiet@gmail.com', 'primerct2026@gmail.com', 'shiranendi@gmail.com'];   // שירן נוספה 28.11.2026
 const FIREBASE_API_KEY = 'AIzaSyCZR4jxDQ8hcmfslbgx06dlRQNIoTf3Wss';
 
 // ===================== התקנה =====================

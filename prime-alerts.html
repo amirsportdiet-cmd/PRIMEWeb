@@ -1078,7 +1078,8 @@ if (roster.length) document.getElementById('csv-status').textContent =
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut as fbSignOut }
+import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut as fbSignOut,
+         setPersistence, inMemoryPersistence }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, doc, collection, setDoc, getDoc, getDocs, deleteDoc, onSnapshot, serverTimestamp }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
@@ -1091,7 +1092,8 @@ const firebaseConfig = {
   messagingSenderId: "665866758826",
   appId:             "1:665866758826:web:ce53c50d2a4e3e161b7ed3"
 };
-const ALLOWED_EMAILS = ["amirsportdiet@gmail.com", "primerct2026@gmail.com"];
+/* 28.11.2026, אמיר: רק הוא ושירן. אותה רשימה בדיוק נאכפת בכללי Firestore (primeAlerts). */
+const ALLOWED_EMAILS = ["amirsportdiet@gmail.com", "shiranendi@gmail.com"];
 
 /* קוד הכניסה נשמר כטביעת אצבע (SHA-256) ולא כטקסט גלוי.
    הוא שכבה שנייה מעל ההתחברות: מונע גישה ממי שיושב מול דפדפן שכבר מחובר.
@@ -1103,6 +1105,23 @@ const app  = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db   = getFirestore(app);
 const provider = new GoogleAuthProvider();
+/* 28.11.2026, אמיר: "כל פעם שידרוש ממני חדש".
+   - ההתחברות נשמרת רק בזיכרון הלשונית: רענון או פתיחה מחדש = התחברות מחדש;
+   - prompt=login מכריח את Google לבקש סיסמה (וקוד Authenticator, אם האימות הדו-שלבי פעיל בחשבון)
+     גם כשהדפדפן כבר מחובר לחשבון;
+   - 30 דקות בלי פעילות = יציאה. */
+setPersistence(auth, inMemoryPersistence).catch(() => {});
+provider.setCustomParameters({ prompt: 'login' });
+(function idleLogout() {
+  const LIMIT = 30 * 60 * 1000;
+  let t = null;
+  const reset = () => { clearTimeout(t); t = setTimeout(async () => {
+    try { await fbSignOut(auth); } catch (e) {}
+    location.reload();
+  }, LIMIT); };
+  ['click', 'keydown', 'mousemove', 'scroll', 'touchstart'].forEach(ev => document.addEventListener(ev, reset, { passive: true }));
+  reset();
+})();
 /* הכול יושב באוסף primeAlerts, שכבר מותר בכללי האבטחה:
    מסמך 'state' מחזיק את הרשימה, ולכל פנייה מסמך משלה בשם item_<id>.
    כתיבה לפנייה אחת אינה נוגעת בפניות של המשתמש השני. */
@@ -1296,8 +1315,7 @@ onAuthStateChanged(auth, async user => {
     return screens('denied');
   }
   document.getElementById('user-email').textContent = user.email;
-  if (sessionStorage.getItem(PIN_KEY) === '1') return enterApp();
-  screens('pin');
+  screens('pin');   // הקוד הקבוע נדרש בכל כניסה (לא נשמר יותר בלשונית)
   setTimeout(() => document.getElementById('pin-input').focus(), 80);
 });
 </script>

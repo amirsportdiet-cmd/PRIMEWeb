@@ -6,7 +6,7 @@
  * היא יוצרת את תיקיית הקבצים, מתקינה את טריגר התזמון, ומדפיסה את הקישור לתיקייה.
  */
 
-const CODE_VERSION = 'v27-visitemail';
+const CODE_VERSION = 'v28-calsync';
 /* מפתח כתיבה לקובץ הנחקרים. ריק כאן בכוונה: הערך האמיתי מוזרק רק לעותק שרץ ב-Apps Script
    (scripts/prime-roster-sync.py), ולא נשמר במאגר הקוד. ריק = אי אפשר לכתוב. */
 var ROSTER_PUT_KEY = '';
@@ -457,9 +457,17 @@ function phaseFromText_(t) {
   return '';
 }
 
+/* v28 (28.11.2026): חלק מהזימונים של Calendly נשמרים בתיאור כ-HTML ("Invitee: גליה וייס שינפלד<br>Invitee Email:
+   <a href=...>"). בלי ניקוי, השם נקרא משובש והמייל לא נמצא בכלל - כך נכשלו גליה וייס וחנה הכרמי.
+   כל קריאה של התיאור עוברת קודם דרך הניקוי הזה. */
+function plainDesc_(desc) {
+  return String(desc || '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div)>/gi, '\n')
+    .replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
+}
+
 /** שם הנחקר: מתוך "Invitee:" בתיאור, או מהכותרת שלפני ":" */
 function nameFromEvent_(title, desc) {
-  const m = String(desc || '').match(/Invitee\s*:\s*([^\r\n]+)/i);
+  const m = plainDesc_(desc).match(/Invitee\s*:\s*([^\r\n]+)/i);
   if (m && m[1].trim()) return m[1].trim();
   const t = String(title || '');
   const i = t.indexOf(':');
@@ -468,7 +476,7 @@ function nameFromEvent_(title, desc) {
 
 /** מייל הנחקר: מתוך "Invitee Email:" בתיאור */
 function emailFromEvent_(desc) {
-  const m = String(desc || '').match(/Invitee\s*Email\s*:\s*([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/i);
+  const m = plainDesc_(desc).match(/Invitee\s*Email\s*:\s*([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/i);
   return m ? m[1] : '';
 }
 
@@ -477,7 +485,7 @@ function emailFromEvent_(desc) {
     בשם "קבוצת מחקר" שהצוות עונה עליה בזמן קביעת הפגישה. קלנדלי כותב את
     התשובה בתיאור האירוע, ומכאן היא נקראת. "טרם שובץ" (T0) מחזיר ריק בכוונה. */
 function groupFromEvent_(desc) {
-  const m = String(desc || '').match(/קבוצת\s*מחקר\s*[:\uFF1A]\s*([^\r\n]+)/);
+  const m = plainDesc_(desc).match(/קבוצת\s*מחקר\s*[:\uFF1A]\s*([^\r\n]+)/);
   const ans = m ? m[1].trim() : '';
   if (ans.indexOf('התערבות') >= 0) return 'intervention';
   if (ans.indexOf('ביקורת') >= 0)  return 'control';
@@ -810,10 +818,73 @@ function checkScheduled() {
   try { return checkScheduledLocked_(); } finally { lock.releaseLock(); }
 }
 
+/* v28 (28.11.2026), אמיר: "שיתעדכן לפי הזימונים העדכניים, וכל הזמן אוטומטית אם הזזנו ביומן".
+   עד עכשיו מייל ידני נבדק מול היומן רק ברגע השליחה, ולכן בתור נשארו מועדים ישנים (אירית שרון,
+   דוד בכר). עכשיו כל ריצה, כל רבע שעה, בודקת כל מייל ידני ממתין מול היומן:
+   - הפגישה הוזזה (גם שעה) -> המייל מבוטל מיד, והתזכורת האוטומטית יוצאת שבוע לפני המועד החדש,
+     עם התאריך הנכון בגוף המייל;
+   - הפגישה כבר לא ביומן -> מסומן כשגיאה (ומגיעה התראה), כמו קודם, אבל מיד ולא ביום השליחה.
+   בנוסף, שורות שגיאה ישנות של אירועי צוות (הילה לא נמצאת, אמיר מגיע לאסותא) מסומנות כמבוטלות:
+   אירוע ביומן בלי "מחקר"/PRIME בכותרת אינו נחקר. */
+function syncPendingWithCalendar_(sh, rows, now) {
+  var cal = primeCalendar_(); if (!cal) return;
+  var evs;
+  try { evs = cal.getEvents(new Date(now.getTime() - 60 * 24 * 3600 * 1000), new Date(now.getTime() + 130 * 24 * 3600 * 1000)); }
+  catch (e) { return; }
+  var norm = function (x) { return String(x || '').replace(/["'׳״-]/g, ' ').replace(/\s+/g, ' ').trim(); };
+  var people = evs.map(function (ev) {
+    return { w: norm(nameFromEvent_(ev.getTitle() || '', ev.getDescription() || '')).split(' ').filter(String),
+             start: ev.getStartTime(), future: ev.getStartTime() > now };
+  });
+  var byId = {};
+  evs.forEach(function (ev) { byId[ev.getId()] = ev; });
+  var tz = Session.getScriptTimeZone();
+  for (var i = 1; i < rows.length; i++) {
+    var st = String(rows[i][2] || '');
+    var d = null; try { d = JSON.parse(rows[i][3]); } catch (e) {}
+    if (!d) continue;
+    // שורת שגיאה ישנה של אירוע צוות
+    if (st.indexOf('error: אין כתובת מייל באירוע היומן') === 0 && d.autoKey) {
+      var evId = String(d.autoKey).slice(5, String(d.autoKey).lastIndexOf('_'));
+      var sev = byId[evId];
+      var title = sev ? (sev.getTitle() || '') : String(d.name || '');
+      if (!/מחקר|prime/i.test(title)) {
+        sh.getRange(i + 1, 3).setValue('בוטל ' + now.toISOString() + ' (אירוע צוות ביומן, לא נחקר)');
+        rows[i][2] = 'בוטל';
+      }
+      continue;
+    }
+    if (st !== 'pending' || !d.name || !d.researchAt || d.auto) continue;
+    var research = new Date(d.researchAt);
+    if (isNaN(research) || research < now) continue;                       // עבר-זמנו מטופל בלולאת השליחה
+    if (research.getTime() - now.getTime() > 110 * 24 * 3600 * 1000) continue;   // רחוק מדי לבדיקה אמינה
+    var q = norm(String(d.name).split(/Invitee|<|@|\|/)[0]).split(' ').filter(String);
+    if (!q.length) continue;
+    var hits = people.filter(function (p) {
+      if (!p.future) return false;
+      var pair = q.length <= p.w.length ? [q, p.w] : [p.w, q];
+      var L = function (x) { return x.length > 2 ? x.replace(/[וי]/g, '') : x; };   // אשרת / אושרת
+      var other = pair[1].map(L);
+      return pair[0].length && pair[0].every(function (x) { return other.indexOf(L(x)) >= 0; });
+    });
+    if (!hits.length) {
+      sh.getRange(i + 1, 3).setValue('error: הפגישה של ' + q.join(' ') + ' לא נמצאת ביומן (נמחקה?) — לא נשלח');
+      rows[i][2] = 'error';
+      continue;
+    }
+    if (hits.some(function (p) { return Math.abs(p.start.getTime() - research.getTime()) <= 30 * 60 * 1000; })) continue;
+    var nxt = hits.map(function (p) { return p.start; }).sort(function (a, b) { return a - b; })[0];
+    sh.getRange(i + 1, 3).setValue('בוטל אוטומטית ' + now.toISOString() + ' (הפגישה הוזזה ל-' +
+      Utilities.formatDate(nxt, tz, 'dd.MM.yyyy HH:mm') + ' - תזכורת מעודכנת תצא אוטומטית שבוע לפני)');
+    rows[i][2] = 'בוטל';
+  }
+}
+
 function checkScheduledLocked_() {
   const sh = queueSheet_();
   const rows = sh.getDataRange().getValues();
   const now = new Date();
+  try { syncPendingWithCalendar_(sh, rows, now); } catch (e) { Logger.log('calendar sync: ' + e); }
   const out = { pending: 0, sent: 0, errors: 0, skippedStale: 0 };
   for (let i = 1; i < rows.length; i++) {
     if (String(rows[i][2]) !== 'pending') continue;

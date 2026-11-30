@@ -72,6 +72,8 @@ body{ font-family:"Rubik",Arial,sans-serif; background:#f0f4f8; color:#1f2937; }
 .ktab td[contenteditable]{ cursor:text; min-width:40px; }
 .ktab td[contenteditable]:focus{ outline:2px solid #0d9488; background:#fff !important; }
 .ktab td.miss{ color:#b91c1c; font-weight:600; }
+.ktab td.plan{ color:#1d4ed8; font-style:italic; }
+.ktab td.plan:not(:empty)::before{ content:"מתוכנן "; font-size:10px; font-style:normal; color:#64748b; }
 .ktab select{ font:inherit; font-size:12px; padding:2px 4px; border:1px solid #cbd5e1; border-radius:6px; background:#fff; }
 .ktab .saved{ color:#0d9488; font-size:11px; }
 
@@ -1404,6 +1406,12 @@ window.renderKey = () => {
       if (c.opts) {
         h += `<td><select onchange="keySave('${kesc(r.id)}','${c.k}',this.value)">` +
              c.opts.map(o => `<option${o === v ? ' selected' : ''}>${kesc(o)}</option>`).join('') + '</select></td>';
+      } else if (c.k === 't0' && r.status === 'נכנס' && !v) {
+        /* נחקר/ת שעוד לא התחיל/ה: בעמודת T0 מוצג ונערך תאריך ה-T0 המתוכנן (t0Plan), בכחול ונטוי.
+           מתמלא אוטומטית מזימון T0 ביומן PRIME (scripts/prime-key-calendar.cjs, כל שעה). אמיר 30.11 */
+        h += `<td contenteditable="true" class="plan" title="T0 מתוכנן (עוד לא בוצע)"
+               onfocus="this.dataset.o=this.textContent" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}"
+               onblur="if(this.textContent!==this.dataset.o) keySave('${kesc(r.id)}','t0Plan',this.textContent)">${kesc(r.t0Plan ?? '')}</td>`;
       } else {
         const miss = (c.k === 'phone' || c.k === 'email') && !v && r.status !== 'פרש';
         h += `<td contenteditable="true" ${c.dir ? `dir="${c.dir}"` : ''} class="${miss ? 'miss' : ''}"
@@ -1444,6 +1452,8 @@ window.keyDraftSave = async () => {
   if (d.phone) d.phone = d.phone.replace(/[^\d]/g, '').replace(/^972/, '0');
   if (d.phone && !/^05\d{8}$/.test(d.phone) && !confirm('הטלפון ' + d.phone + ' לא נראה כמו נייד ישראלי (10 ספרות). לשמור בכל זאת?')) return;
   for (const k of ['code', 'scr']) d[k] = d[k] ? Number(d[k].replace(/\D/g, '')) || '' : '';
+  // נחקר/ת "נכנס": התאריך שהוקלד ב-T0 הוא המתוכנן, לא T0 שבוצע
+  if (d.status === 'נכנס' && d.t0) { d.t0Plan = d.t0; d.t0 = ''; }
   if (d.code && Object.values(KEY).some(r => Number(r.code) === d.code)) { alert('קוד נחקר ' + d.code + ' כבר קיים בטבלה'); return; }
   const id = d.code ? 'c' + d.code : 'n' + Date.now();
   const by = window.currentUser();

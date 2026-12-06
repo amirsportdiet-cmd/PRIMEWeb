@@ -203,7 +203,7 @@ textarea:focus{ outline:none; border-color:#0d9488; }
       <input type="search" id="k-search" placeholder="חיפוש לפי שם, קוד או טלפון" oninput="renderKey()">
       <select id="k-filter" onchange="renderKey()">
         <option value="">במחקר (בלי פורשים)</option><option value="all">כולם, כולל פורשים</option><option value="פעיל">פעילים</option><option value="נכנס">נכנסים</option>
-        <option value="סיים T6">סיימו T6</option><option value="פרש">פרשו</option>
+        <option value="סיים T6">סיימו T6</option><option value="פרש">פרשו</option><option value="הוצא">הוצאו</option>
       </select>
       <button class="btn sm" onclick="keyAdd()">+ נחקר חדש</button>
       <span id="k-count" class="kcount"></span>
@@ -1348,7 +1348,7 @@ const KEY_COLS = [
   { k: 'sex', h: 'מין', opts: ['', 'נקבה', 'זכר'] },
   { k: 'group', h: 'קבוצה', opts: ['', 'התערבות', 'ביקורת'] },
   { k: 't0', h: 'T0' }, { k: 't3', h: 'T3' }, { k: 't6', h: 'T6' },
-  { k: 'status', h: 'מצב', opts: ['נכנס', 'פעיל', 'סיים T6', 'פרש'] },
+  { k: 'status', h: 'מצב', opts: ['נכנס', 'פעיל', 'סיים T6', 'פרש', 'הוצא'] },
   { k: 'why', h: 'סיבת פרישה' }, { k: 'notes', h: 'הערות' }
 ];
 let KEY = {};
@@ -1375,13 +1375,13 @@ window.renderKey = () => {
   const q = (document.getElementById('k-search').value || '').trim().toLowerCase();
   const f = document.getElementById('k-filter').value;
   const list = Object.entries(KEY).map(([id, r]) => ({ id, ...r }))
-    .filter(r => f === 'all' || (!f ? r.status !== 'פרש' : r.status === f))   // ברירת המחדל: בלי פורשים (אמיר 28.11)
+    .filter(r => f === 'all' || (!f ? (r.status !== 'פרש' && r.status !== 'הוצא') : r.status === f))   // ברירת המחדל: בלי פורשים ומוצאים (אמיר 28.11, 6.12)
     .filter(r => !q || [r.name, r.code, r.scr, r.phone, r.email].some(v => String(v ?? '').toLowerCase().includes(q)))
     .sort((a, b) => (Number(a.code) || 9999) - (Number(b.code) || 9999) || String(a.name).localeCompare(String(b.name)));
   const cnt = s => Object.values(KEY).filter(r => r.status === s).length;
   document.getElementById('k-count').textContent =
-    `${list.length} מוצגים · ${cnt('פעיל')} פעילים · ${cnt('נכנס')} נכנסים · ${cnt('סיים T6')} סיימו · ${cnt('פרש')} פרשו`;
-  const cls = { 'פרש': 'st-out', 'סיים T6': 'st-done', 'נכנס': 'st-new' };
+    `${list.length} מוצגים · ${cnt('פעיל')} פעילים · ${cnt('נכנס')} נכנסים · ${cnt('סיים T6')} סיימו · ${cnt('פרש')} פרשו · ${cnt('הוצא')} הוצאו`;
+  const cls = { 'פרש': 'st-out', 'הוצא': 'st-out', 'סיים T6': 'st-done', 'נכנס': 'st-new' };
   let h = '<tr>' + KEY_COLS.map(c => `<th>${c.h}</th>`).join('') + '<th></th></tr>';
   /* שורה חדשה, פתוחה למילוי בראש הטבלה (אמיר, 28.11: "תפתח שורה ואני אבחר").
      נשמרת רק בלחיצה על "שמירה", כדי שלא יישארו שורות ריקות. */
@@ -1413,7 +1413,7 @@ window.renderKey = () => {
                onfocus="this.dataset.o=this.textContent" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}"
                onblur="if(this.textContent!==this.dataset.o) keySave('${kesc(r.id)}','t0Plan',this.textContent)">${kesc(r.t0Plan ?? '')}</td>`;
       } else {
-        const miss = (c.k === 'phone' || c.k === 'email') && !v && r.status !== 'פרש';
+        const miss = (c.k === 'phone' || c.k === 'email') && !v && r.status !== 'פרש' && r.status !== 'הוצא';
         h += `<td contenteditable="true" ${c.dir ? `dir="${c.dir}"` : ''} class="${miss ? 'miss' : ''}"
                onfocus="this.dataset.o=this.textContent" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}"
                onblur="if(this.textContent!==this.dataset.o) keySave('${kesc(r.id)}','${c.k}',this.textContent)">${kesc(v)}</td>`;

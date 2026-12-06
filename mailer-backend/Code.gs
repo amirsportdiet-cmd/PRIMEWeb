@@ -6,7 +6,7 @@
  * היא יוצרת את תיקיית הקבצים, מתקינה את טריגר התזמון, ומדפיסה את הקישור לתיקייה.
  */
 
-const CODE_VERSION = 'v29-shiran';
+const CODE_VERSION = 'v30-codename';
 /* מפתח כתיבה לקובץ הנחקרים. ריק כאן בכוונה: הערך האמיתי מוזרק רק לעותק שרץ ב-Apps Script
    (scripts/prime-roster-sync.py), ולא נשמר במאגר הקוד. ריק = אי אפשר לכתוב. */
 var ROSTER_PUT_KEY = '';
@@ -468,10 +468,16 @@ function plainDesc_(desc) {
 /** שם הנחקר: מתוך "Invitee:" בתיאור, או מהכותרת שלפני ":" */
 function nameFromEvent_(title, desc) {
   const m = plainDesc_(desc).match(/Invitee\s*:\s*([^\r\n]+)/i);
-  if (m && m[1].trim()) return m[1].trim();
+  const inv = m ? m[1].trim() : '';
+  /* v30 (6.12.2026, אמיר): בקלנדלי נרשם לפעמים "קוד 31" במקום שם, וההודעות יצאו "היי קוד".
+     שם שיש בו ספרה או שהוא "קוד ..." אינו שם: לוקחים את השם מהכותרת. */
+  const looksLikeCode = (x) => /\d/.test(x) || /^קוד(\s|$)/.test(x);
+  if (inv && !looksLikeCode(inv)) return inv;
   const t = String(title || '');
   const i = t.indexOf(':');
-  return (i > 0 ? t.slice(0, i) : t).trim();
+  const fromTitle = (i > 0 ? t.slice(0, i) : t).replace(/[-–|]?\s*מחקר\s*PRIME\s*$/i, '').trim();
+  if (fromTitle && !looksLikeCode(fromTitle)) return fromTitle;
+  return inv || fromTitle;
 }
 
 /** מייל הנחקר: מתוך "Invitee Email:" בתיאור */

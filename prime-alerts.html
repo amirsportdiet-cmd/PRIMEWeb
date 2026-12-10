@@ -212,6 +212,21 @@ textarea:focus{ outline:none; border-color:#0d9488; }
     <div class="err" id="k-err"></div>
   </div>
 
+  <!-- לוח זמנים T3/T6 (אמיר, 10.12.2026: "תבנה כן"). מחושב בדפדפן מטבלת הנחקרים, כולל calT3/calT6
+       שהסקריפט השעתי prime-key-calendar.cjs מעתיק מיומן PRIME. הכלל כמו בבוט של יום ראשון. -->
+  <div class="card" id="sched-card">
+    <h2>📅 לוח זמנים T3 / T6</h2>
+    <div class="sub">T3 שלושה חודשים ו-T6 שישה חודשים מתחילת התרופה (ואם התחילה לפני T0, מ-T0), חלון של 14 יום לכל כיוון. תאריך מהטבלה, ואם חסר שם, מיומן PRIME (מתעדכן כל שעה). מתעדכן לבד עם כל שינוי בטבלה.</div>
+    <div class="kbar">
+      <button class="btn sm" id="sv-dead" onclick="schedView('dead')">דדליינים</button>
+      <button class="btn sm" id="sv-late" onclick="schedView('late')">איחורים</button>
+      <button class="btn sm" id="sv-all" onclick="schedView('all')">T3 T6 לפי קוד</button>
+      <button class="btn sm" onclick="schedXlsx()">⬇ הורד לאקסל</button>
+      <span id="s-count" class="kcount"></span>
+    </div>
+    <div class="kwrap"><table class="ktab" id="s-table"></table></div>
+  </div>
+
   <!-- רשימת הנחקרים -->
   <div class="card">
     <h2>רשימת הנחקרים</h2>
@@ -1423,6 +1438,87 @@ window.renderKey = () => {
   }
   document.getElementById('k-table').innerHTML = h;
   document.querySelectorAll('#k-table tr.kdraft [data-k]').forEach(el => { if (keep[el.dataset.k] != null) el.value = keep[el.dataset.k]; });
+  renderSched();
+};
+/* ===== לוח זמנים T3/T6 (10.12.2026) ===== */
+const SW = 14 * 864e5;
+const sParse = v => { const m = String(v || '').match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/); return m ? new Date(Date.UTC(+m[3], +m[2] - 1, +m[1], 12)) : null; };
+const sAddM = (d, n) => { const x = new Date(d); x.setUTCMonth(x.getUTCMonth() + n); return x; };
+const sFmt = d => d ? `${String(d.getUTCDate()).padStart(2, '0')}.${String(d.getUTCMonth() + 1).padStart(2, '0')}.${d.getUTCFullYear()}` : '';
+const sToday = () => { const n = new Date(); return new Date(Date.UTC(n.getFullYear(), n.getMonth(), n.getDate(), 12)); };
+let SVIEW = 'dead', SROWS = {};
+function schedCompute() {
+  const T = sToday(), out = { all: [], late: [], dead: [] };
+  const rows = Object.values(KEY).filter(r => r.code).sort((a, b) => Number(a.code) - Number(b.code));
+  for (const r of rows) {
+    const t0 = sParse(r.t0), drug = sParse(r.drugStart);
+    const base = t0 ? (drug && drug > t0 ? drug : t0) : null;
+    const act = r.status !== 'פרש' && r.status !== 'הוצא';
+    const ph = {};
+    for (const [k, n] of [['T3', 3], ['T6', 6]]) {
+      const g = base ? sAddM(base, n) : null;
+      const tab = sParse(r[k.toLowerCase()]), cal = sParse(r['cal' + k]);
+      const d = tab || cal;
+      const src = tab ? 'טבלה' : cal ? (cal < T ? 'יומן, בוצע (לא הוזן בטבלה)' : +cal === +T ? 'יומן, היום' : 'יומן, מתוכנן') : '';
+      let st = '', lvl = '';
+      if (g && d) {
+        const n2 = Math.round((d - g) / 864e5), fut = src.includes('מתוכנן') || src.includes('היום');
+        if (n2 > 14) { st = `${fut ? 'יתקיים' : 'בוצע'} ${n2 - 14} ימים אחרי סוף החלון`; lvl = 'r'; }
+        else if (n2 < -14) { st = `${fut ? 'יתקיים' : 'בוצע'} ${-n2 - 14} ימים לפני תחילת החלון`; lvl = 'y'; }
+        else st = 'בתוך החלון';
+      } else if (g && act && (k === 'T3' || tab || cal || r.t3 || r.calT3) && g.getTime() + SW < T) { st = `לא בוצע ולא קבוע, החלון נגמר לפני ${Math.round((T - g - SW) / 864e5)} ימים`; lvl = 'r'; }
+      if (!act && !d) st = 'יצא מהמחקר';
+      ph[k] = { g, d, src, st, lvl };
+      if (lvl) out.late.push([r.code, r.group || '', r.status || '', k, sFmt(g && new Date(g - SW)), sFmt(g), sFmt(g && new Date(+g + SW)), sFmt(d), src, st, lvl]);
+    }
+    out.all.push([r.code, r.group || 'לא בוצעה רנדומיזציה', r.status || '', r.t0 || '', r.drugStart || '', sFmt(base),
+      sFmt(ph.T3.g), sFmt(ph.T3.d), ph.T3.src, ph.T3.st, sFmt(ph.T6.g), sFmt(ph.T6.d), ph.T6.src, ph.T6.st, act ? (ph.T3.lvl || ph.T6.lvl) : 'g']);
+    if (r.status === 'פעיל' && base) {
+      const done = x => x.src === 'טבלה' || x.src.startsWith('יומן, בוצע');
+      if (done(ph.T3) && done(ph.T6)) continue;
+      const k = done(ph.T3) ? 'T6' : 'T3', x = ph[k], lo = new Date(x.g - SW), hi = new Date(+x.g + SW), b = x.d;
+      let st, lvl = '';
+      if (b) { if (b >= lo && b <= hi) { st = 'קבוע בתוך החלון'; lvl = 'ok'; } else { st = 'קבוע מחוץ לחלון'; lvl = b < lo ? 'y' : 'r'; } }
+      else if (hi < T) { st = 'לא נקבע, החלון נגמר'; lvl = 'r'; }
+      else if ((hi - T) / 864e5 <= 7) { st = 'לא נקבע, נשאר פחות משבוע'; lvl = 'r'; }
+      else if ((lo - T) / 864e5 <= 21) { st = 'לא נקבע, צריך לקבוע'; lvl = 'y'; }
+      else st = 'לא נקבע, עוד מוקדם';
+      out.dead.push({ hi, row: [r.code, r.group || '', k, sFmt(base), sFmt(lo), sFmt(x.g), sFmt(hi), Math.round((hi - T) / 864e5), sFmt(b), st, lvl] });
+    }
+  }
+  out.dead = out.dead.sort((a, b) => a.hi - b.hi).map(x => x.row);
+  return out;
+}
+const SHEAD = {
+  dead: ['קוד', 'קבוצה', 'המדידה הבאה', 'בסיס לחישוב', 'חלון נפתח', 'יעד', 'דדליין (סוף החלון)', 'ימים לדדליין', 'קבוע ביומן ל-', 'מצב'],
+  late: ['קוד', 'קבוצה', 'סטטוס', 'מדידה', 'חלון מ-', 'יעד', 'חלון עד', 'תאריך', 'מקור', 'מצב'],
+  all: ['קוד', 'קבוצה', 'סטטוס', 'T0', 'תחילת תרופה', 'בסיס לחישוב', 'T3 יעד', 'T3 תאריך', 'T3 מקור', 'T3 מול החלון', 'T6 יעד', 'T6 תאריך', 'T6 מקור', 'T6 מול החלון']
+};
+const SBG = { r: '#fde2d8', y: '#fff2c2', ok: '#dcf5e3', g: '#eef0f2' };
+window.renderSched = () => {
+  if (!document.getElementById('s-table')) return;
+  SROWS = schedCompute();
+  const rows = SROWS[SVIEW], head = SHEAD[SVIEW];
+  ['dead', 'late', 'all'].forEach(v => { const b = document.getElementById('sv-' + v); if (b) b.style.outline = v === SVIEW ? '2px solid #1F4E78' : ''; });
+  document.getElementById('s-count').textContent = `${rows.length} שורות · ${SROWS.dead.filter(r => r[10] === 'r').length} דחופים בדדליינים · ${SROWS.late.length} מחוץ לחלון`;
+  let h = '<tr>' + head.map(x => `<th>${x}</th>`).join('') + '</tr>';
+  for (const r of rows) {
+    const lvl = r[r.length - 1];
+    h += `<tr style="background:${SBG[lvl] || ''}">` + r.slice(0, head.length).map(v => `<td>${kesc(v)}</td>`).join('') + '</tr>';
+  }
+  document.getElementById('s-table').innerHTML = h;
+};
+window.schedView = v => { SVIEW = v; renderSched(); };
+window.schedXlsx = async () => {
+  if (!window.XLSX) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+  const R = schedCompute(), wb = XLSX.utils.book_new();
+  for (const [v, name] of [['all', 'T3 T6 לפי קוד'], ['late', 'איחורים'], ['dead', 'דדליינים']]) {
+    const ws = XLSX.utils.aoa_to_sheet([SHEAD[v], ...R[v].map(r => r.slice(0, SHEAD[v].length))]);
+    ws['!cols'] = SHEAD[v].map(() => ({ wch: 16 })); ws['!views'] = [{ RTL: true }];
+    XLSX.utils.book_append_sheet(wb, ws, name);
+  }
+  wb.Workbook = { Views: [{ RTL: true }] };
+  XLSX.writeFile(wb, `PRIME - לוח זמנים T3 T6 ${sFmt(sToday())}.xlsx`);
 };
 window.keySave = async (id, k, val) => {
   let v = String(val ?? '').trim();

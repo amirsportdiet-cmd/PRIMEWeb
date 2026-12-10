@@ -6,7 +6,7 @@
  * היא יוצרת את תיקיית הקבצים, מתקינה את טריגר התזמון, ומדפיסה את הקישור לתיקייה.
  */
 
-const CODE_VERSION = 'v30-codename';
+const CODE_VERSION = 'v31-outlook-queue';
 /* מפתח כתיבה לקובץ הנחקרים. ריק כאן בכוונה: הערך האמיתי מוזרק רק לעותק שרץ ב-Apps Script
    (scripts/prime-roster-sync.py), ולא נשמר במאגר הקוד. ריק = אי אפשר לכתוב. */
 var ROSTER_PUT_KEY = '';
@@ -222,11 +222,20 @@ function rosterGet_() {
   return { ok: true, csv: csv, name: meta.name || '', at: meta.at || '' };
 }
 
+/* אמיר 10.12.2026: המיילים לנחקרים יוצאים מהתיבה שלו באסותא (rubina@assuta.co.il) ולא מתיבת המחקר.
+   כל מייל נמסר לתור בענן, ו-Outlook במחשב של אמיר שולח אותם אחד אחד, עם קובצי ה-PDF.
+   מחשב כבוי = המייל מחכה ויוצא כשהמחשב נדלק. אין נפילה חזרה לשליחה מכאן - שגיאה נזרקת ונרשמת. */
+const OUTLOOK_QUEUE_URL = 'https://us-central1-wellnessprojectar.cloudfunctions.net/waTest?action=primeOutlookQueue';
 function sendMail_(data) {
-  GmailApp.sendEmail(data.to.join(','), data.subject, data.body, {
-    name: SENDER_NAME,
-    htmlBody: rtlHtml_(data.body),          // עברית מיושרת לימין
-    attachments: attachmentsFor_(data.attachments)
+  data.to.forEach(function (to) {
+    var r = UrlFetchApp.fetch(OUTLOOK_QUEUE_URL, { method: 'post', contentType: 'application/json',
+      headers: { 'x-mailer-secret': SECRET }, muteHttpExceptions: true,
+      payload: JSON.stringify({ to: [to], subject: data.subject, body: data.body,
+        attachments: data.attachments || [], source: 'mailer' }) });
+    var res = {}; try { res = JSON.parse(r.getContentText()); } catch (e) {}
+    if (r.getResponseCode() !== 200 || !res.ok) {
+      throw new Error('התור של Outlook לא קיבל את המייל ל-' + to + ': ' + (res.error || r.getResponseCode()));
+    }
   });
 }
 

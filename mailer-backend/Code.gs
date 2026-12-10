@@ -6,7 +6,7 @@
  * היא יוצרת את תיקיית הקבצים, מתקינה את טריגר התזמון, ומדפיסה את הקישור לתיקייה.
  */
 
-const CODE_VERSION = 'v31-outlook-queue';
+const CODE_VERSION = 'v33-t3-no-protein';
 /* מפתח כתיבה לקובץ הנחקרים. ריק כאן בכוונה: הערך האמיתי מוזרק רק לעותק שרץ ב-Apps Script
    (scripts/prime-roster-sync.py), ולא נשמר במאגר הקוד. ריק = אי אפשר לכתוב. */
 var ROSTER_PUT_KEY = '';
@@ -263,13 +263,16 @@ function sendReport_(data) {
   var bytes = Utilities.base64Decode(data.pdfBase64);
   var name  = data.pdfName || 'PRIME.pdf';
   if (bytes.length > 20 * 1024 * 1024) return { ok: false, error: 'קובץ הדו״ח גדול מדי' };
-  var pdf = Utilities.newBlob(bytes, 'application/pdf', name);
-
-  GmailApp.sendEmail(to.join(','), data.subject, data.body, {
-    name: SENDER_NAME,
-    htmlBody: rtlHtml_(data.body),
-    attachments: [pdf]
-  });
+  /* אמיר 10.12.2026: גם דוח סוף המחקר יוצא מהתיבה שלו באסותא דרך התור של Outlook.
+     ה-PDF נשמר בענן רק עד שהמחשב שלו שולח אותו, ונמחק מיד אחרי השליחה. */
+  var r = UrlFetchApp.fetch(OUTLOOK_QUEUE_URL, { method: 'post', contentType: 'application/json',
+    headers: { 'x-mailer-secret': SECRET }, muteHttpExceptions: true,
+    payload: JSON.stringify({ to: [to[0]], subject: data.subject, body: data.body, attachments: [],
+      pdfBase64: data.pdfBase64, pdfName: name, source: 'report' }) });
+  var res = {}; try { res = JSON.parse(r.getContentText()); } catch (e) {}
+  if (r.getResponseCode() !== 200 || !res.ok) {
+    return { ok: false, error: 'התור של Outlook לא קיבל את הדו״ח: ' + (res.error || r.getResponseCode()) };
+  }
 
   logSend_({ to: to, name: '(דו״ח תוצאות)', phase: 'דו״ח', group: '', site: '',
              sendAt: '', sentBy: data.sentBy, subject: data.subject }, 'דו״ח נשלח');
@@ -1102,7 +1105,7 @@ function fullReminder_(name, phase, group, site, gender, research) {
   if (phase === 'start') { subject = 'הכנה ליום מחקר 1 - מחקר PRIME'; body = START_BODY; }
   else {
     subject = 'הכנה ליום מחקר {{מספר_יום}} - מחקר PRIME';
-    if (phase === 'middle') body = VISIT_HEAD + RULES_COMMON + (group === 'intervention' ? '\n11. להביא מיכל חלבון ריק (במידה ויש)\n' : '\n') + MIDDLE_TAIL;
+    if (phase === 'middle') body = VISIT_HEAD + RULES_COMMON + '\n' /* שירי 10.12.2026: ב-T3 כבר לא מבקשים מיכל חלבון ריק; ב-T6 עדיין כן עד אישור האתיקה */ + MIDDLE_TAIL;
     else body = VISIT_HEAD + RULES_COMMON + '\n' + FULL_VISIT_TAIL;
   }
   var sub = function (t) { return genderApply_(String(t).replace(/\{\{\s*([^}]+?)\s*\}\}/g, function (m, k) { return (k in map) ? map[k] : m; }), gender); };

@@ -588,7 +588,7 @@ const TEMPLATES = {
   // ---------- אמצע מחקר — התערבות (כמו ביקורת + מיכל חלבון) ----------
   'middle:intervention': {
     subject: 'הכנה ליום מחקר {{מספר_יום}} - מחקר PRIME',
-    body: VISIT_HEAD + RULES_COMMON + '\n11. להביא מיכל חלבון ריק (במידה ויש)\n' + MIDDLE_TAIL
+    body: VISIT_HEAD + RULES_COMMON + '\n' + MIDDLE_TAIL   /* שירי 10.12.2026: ב-T3 כבר לא מבקשים מיכל חלבון ריק (ב-T6 עדיין כן, עד אישור האתיקה) */
   },
   // ---------- סוף מחקר — ביקורת ----------
   'end:control': {
